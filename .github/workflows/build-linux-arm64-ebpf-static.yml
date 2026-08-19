@@ -1,0 +1,80 @@
+name: Build Linux ARM64 eBPF Static
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version displayed by sing-box
+        required: true
+        default: custom
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Linux ARM64 eBPF static binary
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.6"
+          cache: true
+
+      - name: Build
+        env:
+          BUILD_VERSION: ${{ inputs.version }}
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: arm64
+        run: |
+          set -euxo pipefail
+
+          mkdir -p dist
+          BUILD_TAGS="$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_ebpf"
+          LDFLAGS_SHARED="$(cat release/LDFLAGS)"
+
+          go build \
+            -v \
+            -trimpath \
+            -tags "${BUILD_TAGS}" \
+            -ldflags "-X 'github.com/sagernet/sing-box/constant.Version=${BUILD_VERSION}' ${LDFLAGS_SHARED} -s -w -buildid=" \
+            -o dist/sing-box-linux-arm64-ebpf \
+            ./cmd/sing-box
+
+      - name: Verify static binary
+        run: |
+          set -euxo pipefail
+
+          file dist/sing-box-linux-arm64-ebpf
+          go version -m dist/sing-box-linux-arm64-ebpf
+
+          if readelf -l dist/sing-box-linux-arm64-ebpf | grep -q INTERP; then
+            echo "The output binary is dynamically linked."
+            exit 1
+          fi
+
+          sha256sum dist/sing-box-linux-arm64-ebpf \
+            > dist/sing-box-linux-arm64-ebpf.sha256
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: sing-box-linux-arm64-ebpf-${{ inputs.version }}
+          path: |
+            dist/sing-box-linux-arm64-ebpf
+            dist/sing-box-linux-arm64-ebpf.sha256
+          if-no-files-found: error
+          retention-days: 30
